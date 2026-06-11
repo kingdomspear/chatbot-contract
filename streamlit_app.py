@@ -19,6 +19,8 @@ if "openai_api_key" not in st.session_state:
     st.session_state.openai_api_key = ""
 if "api_key_saved" not in st.session_state:
     st.session_state.api_key_saved = False
+if "selected_model" not in st.session_state:
+    st.session_state.selected_model = "gpt-4o-mini"
 
 CONFIG_FILE = ".streamlit_config.json"
 
@@ -84,6 +86,22 @@ with st.sidebar:
 
     st.divider()
 
+    st.subheader("🤖 모델 선택")
+    model_options = {
+        "gpt-4o-mini (저렴, 빠름)": "gpt-4o-mini",
+        "gpt-4o (고성능)": "gpt-4o",
+        "gpt-3.5-turbo (기본)": "gpt-3.5-turbo",
+    }
+    selected_label = st.selectbox(
+        "사용할 모델",
+        options=list(model_options.keys()),
+        index=0,
+    )
+    st.session_state.selected_model = model_options[selected_label]
+    st.caption("💡 크레딧이 부족할 경우 gpt-4o-mini를 사용하세요.")
+
+    st.divider()
+
     st.subheader("📄 계약서 분석")
     st.write("이미지를 업로드하면 AI가 계약서 내용을 분석합니다.")
 
@@ -121,7 +139,7 @@ with st.sidebar:
                         )
 
                         response = client.chat.completions.create(
-                            model="gpt-4o",
+                            model=st.session_state.selected_model,
                             messages=[
                                 {
                                     "role": "user",
@@ -156,7 +174,18 @@ with st.sidebar:
                         st.rerun()
 
                     except Exception as e:
-                        st.error(f"분석 중 오류가 발생했습니다: {str(e)}")
+                        err = str(e)
+                        if "insufficient_quota" in err or "429" in err:
+                            st.error(
+                                "❌ OpenAI 크레딧이 부족합니다.\n\n"
+                                "해결 방법:\n"
+                                "1. [OpenAI 결제 페이지](https://platform.openai.com/settings/organization/billing)에서 크레딧을 충전하세요.\n"
+                                "2. 또는 다른 API 키를 사용하세요."
+                            )
+                        elif "invalid_api_key" in err or "401" in err:
+                            st.error("❌ API 키가 올바르지 않습니다. 사이드바에서 API 키를 확인해주세요.")
+                        else:
+                            st.error(f"❌ 오류가 발생했습니다: {err}")
 
     st.divider()
 
@@ -195,16 +224,28 @@ if prompt := st.chat_input("질문을 입력하세요..."):
             ),
         }
 
-        with st.chat_message("assistant"):
-            stream = client.chat.completions.create(
-                model="gpt-4o",
-                messages=[system_message]
-                + [
-                    {"role": m["role"], "content": m["content"]}
-                    for m in st.session_state.messages
-                ],
-                stream=True,
-            )
-            response = st.write_stream(stream)
-
-        st.session_state.messages.append({"role": "assistant", "content": response})
+        try:
+            with st.chat_message("assistant"):
+                stream = client.chat.completions.create(
+                    model=st.session_state.selected_model,
+                    messages=[system_message]
+                    + [
+                        {"role": m["role"], "content": m["content"]}
+                        for m in st.session_state.messages
+                    ],
+                    stream=True,
+                )
+                response = st.write_stream(stream)
+            st.session_state.messages.append({"role": "assistant", "content": response})
+        except Exception as e:
+            err = str(e)
+            if "insufficient_quota" in err or "429" in err:
+                st.error(
+                    "❌ OpenAI 크레딧이 부족합니다. "
+                    "[결제 페이지](https://platform.openai.com/settings/organization/billing)에서 충전하거나 "
+                    "사이드바에서 다른 모델(gpt-4o-mini)을 선택해보세요."
+                )
+            elif "invalid_api_key" in err or "401" in err:
+                st.error("❌ API 키가 올바르지 않습니다. 사이드바에서 확인해주세요.")
+            else:
+                st.error(f"❌ 오류: {err}")
